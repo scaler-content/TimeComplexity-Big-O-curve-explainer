@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Big-O Curve Explorer</title>
+<style>
+  :root{
+    --indigo:#4338CA; --indigo-soft:#eef0fc; --ink:#1f2430; --muted:#6b7280;
+    --bg:#ffffff; --panel:#f7f8fc; --line:#e4e7f2;
+    --o1:#4338CA; --olog:#0d9488; --on:#2e7d4f; --onlogn:#b4530a; --on2:#c62828;
+    --radius:14px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{--bg:#14161c;--panel:#1b1e27;--ink:#e8eaf0;--muted:#9aa2b4;--line:#2a2e3a;--indigo:#8b84f5;--indigo-soft:#232743;}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:var(--bg);color:var(--ink);line-height:1.5;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:860px;margin:0 auto;padding:22px 18px 40px}
+  h1{font-size:1.5rem;margin:0 0 2px;letter-spacing:-.02em}
+  .sub{color:var(--muted);font-size:.95rem;margin:0 0 18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+  canvas{width:100%;height:auto;display:block;border-radius:10px}
+  .controls{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:16px 0 6px}
+  .nbox{font-variant-numeric:tabular-nums;font-weight:700;color:var(--indigo);font-size:1.1rem;min-width:118px}
+  input[type=range]{flex:1;min-width:180px;accent-color:var(--indigo)}
+  .legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .chip{display:flex;align-items:center;gap:7px;padding:6px 11px;border:1px solid var(--line);border-radius:999px;
+    font-size:.85rem;cursor:pointer;user-select:none;background:var(--bg);transition:.15s}
+  .chip .dot{width:11px;height:11px;border-radius:50%}
+  .chip.off{opacity:.38}
+  table{width:100%;border-collapse:collapse;margin-top:18px;font-size:.9rem}
+  th,td{text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+  th:first-child,td:first-child{text-align:left}
+  thead th{color:var(--muted);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.03em}
+  td.cls{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:600}
+  .tag{display:inline-block;padding:2px 8px;border-radius:6px;font-size:.72rem;font-weight:700}
+  .insight{margin-top:18px;background:var(--indigo-soft);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:.92rem}
+  .insight b{color:var(--indigo)}
+  .scaleRow{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:.85rem;color:var(--muted);flex-wrap:wrap}
+  .scaleRow button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:.82rem}
+  .scaleRow button.active{background:var(--indigo);color:#fff;border-color:var(--indigo)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Big-O Curve Explorer</h1>
+  <p class="sub">The same input size <b>N</b> — wildly different cost. Drag N and watch O(N&sup2;) run away.</p>
+
+  <div class="card">
+    <canvas id="chart" width="820" height="420" aria-label="Complexity curves"></canvas>
+
+    <div class="controls">
+      <div class="nbox">N = <span id="nval">10</span></div>
+      <input id="nSlider" type="range" min="1" max="100" value="10">
+    </div>
+    <div class="scaleRow">
+      <span>Max N:</span>
+      <button data-max="20">20</button>
+      <button data-max="100" class="active">100</button>
+      <button data-max="1000">1,000</button>
+      <span style="margin-left:auto">Y axis: <b id="yscale">linear</b></span>
+      <button id="logtoggle">toggle log</button>
+    </div>
+
+    <div class="legend" id="legend"></div>
+
+    <table>
+      <thead><tr><th>Class</th><th>Ops at N</th><th>vs O(N)</th><th></th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+
+    <div class="insight" id="insight"></div>
+  </div>
+</div>
+
+<script>
+const SERIES = [
+  {key:'o1',  name:'O(1)',       css:'--o1',  f:n=>1,              label:'constant'},
+  {key:'olog',name:'O(log N)',   css:'--olog',f:n=>Math.log2(Math.max(1,n)), label:'logarithmic'},
+  {key:'on',  name:'O(N)',       css:'--on',  f:n=>n,              label:'linear'},
+  {key:'onlogn',name:'O(N log N)',css:'--onlogn',f:n=>n*Math.log2(Math.max(2,n)), label:'linearithmic'},
+  {key:'on2', name:'O(N²)',  css:'--on2', f:n=>n*n,            label:'quadratic'},
+];
+const state = {max:100, N:10, log:false, on:{o1:true,olog:true,on:true,onlogn:true,on2:true}};
+const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function fmt(x){ if(x>=1e6) return (x/1e6).toFixed(x>=1e7?0:1)+'M'; if(x>=1e3) return (x/1e3).toFixed(x>=1e4?0:1)+'k'; return (x<10&&x%1!==0)?x.toFixed(1):Math.round(x).toLocaleString(); }
+
+function draw(){
+  const W=cv.width,H=cv.height,padL=60,padB=42,padT=16,padR=14;
+  ctx.clearRect(0,0,W,H);
+  const plotW=W-padL-padR, plotH=H-padT-padB;
+  // max y among visible
+  let ymax=1;
+  SERIES.forEach(s=>{ if(state.on[s.key]) ymax=Math.max(ymax, s.f(state.max)); });
+  const yOf = v => {
+    if(state.log){ const lv=Math.log10(Math.max(1,v)), lm=Math.log10(Math.max(10,ymax)); return padT+plotH-(lv/lm)*plotH; }
+    return padT+plotH-(v/ymax)*plotH;
+  };
+  const xOf = n => padL+((n-1)/(state.max-1))*plotW;
+  // axes
+  ctx.strokeStyle=css('--line'); ctx.lineWidth=1; ctx.fillStyle=css('--muted'); ctx.font='12px -apple-system,sans-serif';
+  ctx.beginPath(); ctx.moveTo(padL,padT); ctx.lineTo(padL,padT+plotH); ctx.lineTo(padL+plotW,padT+plotH); ctx.stroke();
+  // x ticks
+  ctx.textAlign='center'; ctx.textBaseline='top';
+  const xticks=[1, Math.round(state.max*.25),Math.round(state.max*.5),Math.round(state.max*.75),state.max];
+  xticks.forEach(t=>{ const x=xOf(t); ctx.fillText(t.toLocaleString(),x,padT+plotH+8); });
+  ctx.fillText('input size  N',padL+plotW/2,padT+plotH+24);
+  // curves
+  SERIES.forEach(s=>{
+    if(!state.on[s.key]) return;
+    ctx.strokeStyle=css(s.css); ctx.lineWidth=s.key==='on2'?3:2.3; ctx.beginPath();
+    for(let i=0;i<=plotW;i++){ const n=1+(i/plotW)*(state.max-1); const y=yOf(s.f(n)); const x=padL+i; i===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+    ctx.stroke();
+  });
+  // N marker
+  const nx=xOf(state.N);
+  ctx.strokeStyle=css('--muted'); ctx.setLineDash([4,4]); ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(nx,padT); ctx.lineTo(nx,padT+plotH); ctx.stroke(); ctx.setLineDash([]);
+  SERIES.forEach(s=>{ if(!state.on[s.key])return; const v=s.f(state.N); if(v>ymax*1.02)return; const y=yOf(v);
+    ctx.fillStyle=css(s.css); ctx.beginPath(); ctx.arc(nx,y,4.5,0,7); ctx.fill();
+    ctx.strokeStyle=css('--bg'); ctx.lineWidth=1.5; ctx.stroke(); });
+}
+
+function renderLegend(){
+  const el=document.getElementById('legend'); el.innerHTML='';
+  SERIES.forEach(s=>{
+    const c=document.createElement('div'); c.className='chip'+(state.on[s.key]?'':' off');
+    c.innerHTML=`<span class="dot" style="background:${css(s.css)}"></span>${s.name}`;
+    c.onclick=()=>{ state.on[s.key]=!state.on[s.key]; renderLegend(); draw(); };
+    el.appendChild(c);
+  });
+}
+function renderTable(){
+  const tb=document.getElementById('tbody'); tb.innerHTML='';
+  const baseN=state.N;
+  SERIES.forEach(s=>{
+    const v=s.f(baseN); const ratio=v/baseN;
+    let tag='',col='';
+    if(s.key==='on2' && baseN>=50){tag='explodes';col='var(--on2)';}
+    else if(s.key==='o1'){tag='flat';col='var(--on)';}
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td class="cls" style="color:${css(s.css)}">${s.name}</td>
+      <td>${fmt(v)}</td>
+      <td>${baseN>0?(ratio>=1?fmt(ratio)+'×':'—'):'—'}</td>
+      <td>${tag?`<span class="tag" style="background:${col};color:#fff">${tag}</span>`:`<span style="color:var(--muted)">${s.label}</span>`}</td>`;
+    tb.appendChild(tr);
+  });
+}
+function renderInsight(){
+  const n=state.N; const q=n*n;
+  const el=document.getElementById('insight');
+  el.innerHTML=`At <b>N = ${n.toLocaleString()}</b>, an O(N&sup2;) algorithm does <b>${fmt(q)}</b> operations `+
+    `while O(N) does just <b>${fmt(n)}</b> — a <b>${fmt(q/Math.max(1,n))}×</b> gap. `+
+    (n>=100?`This is why a nested loop that "worked on the sample" times out in production.`
+           :`Push N higher and watch the gap explode.`);
+}
+function all(){ document.getElementById('nval').textContent=state.N.toLocaleString(); draw(); renderTable(); renderInsight(); }
+
+const sl=document.getElementById('nSlider');
+sl.addEventListener('input',()=>{ state.N=+sl.value; all(); });
+document.querySelectorAll('.scaleRow button[data-max]').forEach(b=>{
+  b.onclick=()=>{ document.querySelectorAll('.scaleRow button[data-max]').forEach(x=>x.classList.remove('active'));
+    b.classList.add('active'); state.max=+b.dataset.max; sl.max=state.max;
+    if(state.N>state.max){state.N=state.max; sl.value=state.N;} all(); };
+});
+document.getElementById('logtoggle').onclick=()=>{ state.log=!state.log;
+  document.getElementById('yscale').textContent=state.log?'log':'linear'; draw(); };
+
+renderLegend(); all();
+</script>
+</body>
+</html>
